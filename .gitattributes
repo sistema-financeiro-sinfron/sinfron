@@ -1,0 +1,5 @@
+* text=auto
+# O Linux do Docker precisa destes com final de linha LF, mesmo quando baixados no Windows.
+mvnw text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf

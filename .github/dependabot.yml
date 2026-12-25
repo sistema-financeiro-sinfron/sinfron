@@ -1,0 +1,19 @@
+# Uma vez por mês, abre um pull request por parte com as versões novas.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /api-sinfron
+    schedule: { interval: monthly }
+    groups: { back-end: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: monthly }
+    groups: { front-end: { patterns: ["*"] } }
+  - package-ecosystem: pip
+    directory: /automacoes
+    schedule: { interval: monthly }
+    groups: { automacoes: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { github-actions: { patterns: ["*"] } }
