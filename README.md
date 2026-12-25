@@ -1,1 +1,91 @@
-# sinfron
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sistema-financeiro-sinfron/.github/main/marca/logo-azul.svg" width="100%" alt="Logo do Sinfron" />
+</p>
+
+<h3 align="center">Sistema financeiro para uma pessoa ou para o casal.</h3>
+
+<p align="center">
+  <a href="https://sistema-financeiro-sinfron.github.io/archify/">Arquitetura</a>
+</p>
+
+## Como rodar
+
+Você só precisa do [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+A primeira vez demora mais, porque baixa tudo. Depois, abra:
+
+| Endereço | O que é |
+| --- | --- |
+| http://localhost:4200 | Aplicativo |
+| http://localhost:8080/api/swagger-ui.html | Swagger, a documentação da API |
+| http://localhost:8080/api/actuator/health | Saúde do servidor e do banco |
+| `localhost:3306` | MySQL, para abrir no DataGrip com o usuário e a senha do `.env` |
+
+Para desligar, use `docker compose down`. Os dados continuam guardados.
+Para apagar também os dados, use `docker compose down -v`.
+
+## As pastas
+
+```
+sinfron/
+  api-sinfron/        Back-end: Java 25, Spring Boot 4.2 e Maven
+  web/                Front-end: Angular 22 e Tailwind
+  automacoes/         Python: extratos e cópia de segurança
+  docker-compose.yml  Liga todas as partes
+```
+
+No back-end, cada módulo é uma pasta em `br.com.sinfron`:
+
+| Tipo | Módulos | Por dentro |
+| --- | --- | --- |
+| Regra de dinheiro | `lancamentos` `contas` `cartoes` `emprestimos` `reservas` `acertos` `previsao` | `dominio`, `aplicacao`, `adaptadores/web`, `adaptadores/banco` |
+| Camadas simples | `planejamento` `painel` `categorias` `acesso` `importacao` `sincronizacao` | Arquivos juntos, sem subpastas |
+
+As tabelas são criadas pelo Flyway, em `api-sinfron/src/main/resources/db/migration`.
+O primeiro arquivo se chama `V1__cria_tabelas_de_acesso.sql`, por exemplo.
+
+## Como programar
+
+Ligue só o que você não está mexendo e rode o resto na IDE.
+
+**Back-end**, com Java 25:
+
+```bash
+docker compose up -d banco
+cd api-sinfron
+./mvnw spring-boot:run
+```
+
+No IntelliJ, rode `SinfronApplication` com `local` em **Active profiles**.
+
+**Front-end**, com Node 24:
+
+```bash
+docker compose up -d banco api
+cd web
+npm ci
+npm start
+```
+
+**Automações**, com Python 3.14:
+
+```bash
+cd automacoes
+python -m venv .venv
+source .venv/bin/activate   # No Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+uvicorn sinfron_automacoes.app:app --reload
+```
+
+## Como testar
+
+| Parte | Comando |
+| --- | --- |
+| Back-end (com o Docker ligado) | `./mvnw verify` |
+| Front-end | `npm test` e `npm run lint` |
+| Automações | `pytest` e `ruff check .` |

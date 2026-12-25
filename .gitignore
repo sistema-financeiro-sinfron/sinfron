@@ -1,0 +1,8 @@
+# Senhas
+.env
+
+# IDEs e sistema
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
