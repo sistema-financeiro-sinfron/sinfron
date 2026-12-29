@@ -1,0 +1,176 @@
+# Esteira do Sinfron: confere o sistema sozinha a cada mudança.
+#
+#   Back-end ───┐
+#   Front-end ──┼── P1 ──> Deploy de teste ──> Resultado da esteira
+#   Automações ─┘
+#
+# Cada "job" roda em um computador novo do GitHub, que é apagado no final.
+name: Esteira
+
+# Quando roda.
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+  workflow_dispatch: # Botão "Run workflow" na aba Actions.
+
+# A esteira só lê o código. Não consegue alterar nada no repositório.
+permissions:
+  contents: read
+
+# Chegou um commit novo no pull request? Cancela o teste do commit antigo.
+concurrency:
+  group: esteira-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# As ações ("uses") ficam presas ao código exato do commit, e não só à versão.
+# Assim, se alguém invadir uma ação e trocar a versão, a esteira não é afetada.
+jobs:
+  # ---------- Construir: as três partes rodam ao mesmo tempo ----------
+  api:
+    name: Back-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api-sinfron
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar o Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - name: Compilar e testar, com um MySQL de verdade
+        run: ./mvnw -B verify
+      - name: Guardar o relatório dos testes que falharam
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relatorio-back-end
+          path: api-sinfron/target/surefire-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+  web:
+    name: Front-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar o Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Instalar as bibliotecas
+        run: npm ci
+      - name: Conferir a formatação
+        run: npm run format:check
+      - name: Procurar erros comuns no código
+        run: npm run lint
+      - name: Testar
+        run: npm test -- --watch=false
+      - name: Montar o aplicativo
+        run: npm run build
+
+  automacoes:
+    name: Automações
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: automacoes
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar o Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: automacoes/pyproject.toml
+      - name: Instalar as bibliotecas
+        run: pip install ".[dev]"
+      - name: Procurar erros comuns no código
+        run: ruff check .
+      - name: Conferir a formatação
+        run: ruff format --check .
+      - name: Testar
+        run: pytest
+
+  # ---------- Deploy de teste: só começa se as três partes passaram (P1) ----------
+  deploy-teste:
+    name: Deploy de teste
+    needs: [api, web, automacoes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Criar o arquivo de configuração de exemplo
+        run: cp .env.example .env
+      - name: Ligar o sistema completo no Docker
+        run: docker compose up --build --wait --wait-timeout 300
+      - name: Conferir se o aplicativo chega ao servidor e ao banco
+        run: curl --fail --silent --show-error http://localhost:4200/api/actuator/health
+      - name: Mostrar o que aconteceu
+        if: failure()
+        run: docker compose logs
+
+  # ---------- Um resultado só, para usar como regra das branches ----------
+  resultado:
+    name: Resultado da esteira
+    needs: [api, web, automacoes, deploy-teste]
+    if: always() # Roda mesmo quando algo falha, para poder avisar.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      API: ${{ needs.api.result }}
+      WEB: ${{ needs.web.result }}
+      AUTOMACOES: ${{ needs.automacoes.result }}
+      DEPLOY_TESTE: ${{ needs.deploy-teste.result }}
+    steps:
+      - name: Montar o resumo e decidir
+        run: |
+          aprovado=sim
+
+          linha() {
+            case "$2" in
+              success) situacao="✅ Passou" ;;
+              failure) situacao="❌ Falhou" ;;
+              skipped) situacao="⏭️ Não rodou" ;;
+              *) situacao="⚠️ Cancelado" ;;
+            esac
+            [ "$2" = "success" ] || aprovado=nao
+            echo "| $1 | $situacao |" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          {
+            echo "## Esteira do Sinfron"
+            echo
+            echo "| Etapa | Situação |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          linha "Back-end" "$API"
+          linha "Front-end" "$WEB"
+          linha "Automações" "$AUTOMACOES"
+          linha "Deploy de teste" "$DEPLOY_TESTE"
+
+          [ "$aprovado" = "sim" ]

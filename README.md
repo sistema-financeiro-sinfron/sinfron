@@ -91,4 +91,4 @@ uvicorn sinfron_automacoes.app:app --reload
 | Automações | `pytest` e `ruff check .` |
 
 O GitHub Actions roda tudo isso em cada pull request, pelo arquivo
-[`testes.yml`](.github/workflows/testes.yml), e ainda liga o sistema completo no Docker.
+[`esteira.yml`](.github/workflows/esteira.yml), e ainda liga o sistema completo no Docker.
