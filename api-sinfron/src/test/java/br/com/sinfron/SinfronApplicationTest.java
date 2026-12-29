@@ -30,7 +30,7 @@ class SinfronApplicationTest {
     void oSistemaLigaEConversaComOBanco() {
         assertThat(api.get().uri("/actuator/health"))
                 .hasStatusOk()
-                .bodyJson().extractingPath("$.status").isEqualTo("DESLIGADO");
+                .bodyJson().extractingPath("$.status").isEqualTo("UP");
     }
 
     @Test
