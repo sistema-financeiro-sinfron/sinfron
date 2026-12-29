@@ -1,8 +1,8 @@
 # Esteira do Sinfron: confere o sistema sozinha a cada mudança.
 #
-#   Back-end ───┐
-#   Front-end ──┼── P1 ──> Deploy de teste ──> Resultado da esteira
-#   Automações ─┘
+#   Back-end ───┐                          ┌─> Qualidade (SonarQube) ─┐
+#   Front-end ──┼── P1 ──> Deploy de teste ┤                          ├── P2 ──> Resultado
+#   Automações ─┘                          └─> Segurança (CodeQL) ────┘
 #
 # Cada "job" roda em um computador novo do GitHub, que é apagado no final.
 name: Esteira
@@ -55,6 +55,15 @@ jobs:
           path: api-sinfron/target/surefire-reports
           if-no-files-found: ignore
           retention-days: 7
+      - name: Entregar a cobertura e o código compilado para o SonarQube
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-api
+          path: |
+            api-sinfron/target/classes
+            api-sinfron/target/test-classes
+            api-sinfron/target/site/jacoco
+          retention-days: 1
 
   web:
     name: Front-end
@@ -80,10 +89,19 @@ jobs:
         run: npm run format:check
       - name: Procurar erros comuns no código
         run: npm run lint
-      - name: Testar
-        run: npm test -- --watch=false
+      - name: Testar e medir a cobertura
+        run: |
+          npm test -- --watch=false --coverage --coverage-reporters=lcovonly --coverage-reporters=text
+          # O SonarQube lê a partir da pasta principal, então cada caminho ganha o "web/".
+          sed -i 's#^SF:#SF:web/#' coverage/web/lcov.info
       - name: Montar o aplicativo
         run: npm run build
+      - name: Entregar a cobertura para o SonarQube
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-web
+          path: web/coverage/web/lcov.info
+          retention-days: 1
 
   automacoes:
     name: Automações
@@ -109,8 +127,14 @@ jobs:
         run: ruff check .
       - name: Conferir a formatação
         run: ruff format --check .
-      - name: Testar
-        run: pytest
+      - name: Testar e medir a cobertura
+        run: pytest --cov=sinfron_automacoes --cov-report=xml --cov-report=term
+      - name: Entregar a cobertura para o SonarQube
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-automacoes
+          path: automacoes/coverage.xml
+          retention-days: 1
 
   # ---------- Deploy de teste: só começa se as três partes passaram (P1) ----------
   deploy-teste:
@@ -133,10 +157,88 @@ jobs:
         if: failure()
         run: docker compose logs
 
+  # ---------- Verificar: qualidade e segurança do código (P2) ----------
+  qualidade:
+    name: Qualidade (SonarQube)
+    needs: deploy-teste
+    # O GitHub não entrega a chave do Sonar ao Dependabot nem a cópias feitas por outras pessoas.
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Baixar o código com o histórico
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # O Sonar usa o histórico para saber o que é código novo.
+      - name: Receber a cobertura do back-end
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-api
+          path: api-sinfron/target
+      - name: Receber a cobertura do front-end
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-web
+          path: web/coverage/web
+      - name: Receber a cobertura das automações
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-automacoes
+          path: automacoes
+      - name: Instalar o Java 25 e as bibliotecas guardadas
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven # As mesmas que o job do back-end baixou.
+      - name: Analisar e esperar a nota do SonarQube
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.java.libraries=/home/runner/.m2/repository/**/*.jar
+            -Dsonar.java.test.libraries=/home/runner/.m2/repository/**/*.jar
+
+  seguranca:
+    name: Segurança (${{ matrix.nome }})
+    needs: deploy-teste
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # Só para enviar os alertas para a aba Security.
+    strategy:
+      fail-fast: false # Uma linguagem com problema não cancela as outras.
+      matrix:
+        include:
+          - { nome: Java, linguagem: java-kotlin }
+          - { nome: TypeScript, linguagem: javascript-typescript }
+          - { nome: Python, linguagem: python }
+          - { nome: Esteira, linguagem: actions }
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar o CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.linguagem }}
+          build-mode: none
+      - name: Procurar falhas de segurança
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: ${{ matrix.linguagem }}
+
   # ---------- Um resultado só, para usar como regra das branches ----------
   resultado:
     name: Resultado da esteira
-    needs: [api, web, automacoes, deploy-teste]
+    needs: [api, web, automacoes, deploy-teste, qualidade, seguranca]
     if: always() # Roda mesmo quando algo falha, para poder avisar.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -145,6 +247,9 @@ jobs:
       WEB: ${{ needs.web.result }}
       AUTOMACOES: ${{ needs.automacoes.result }}
       DEPLOY_TESTE: ${{ needs.deploy-teste.result }}
+      QUALIDADE: ${{ needs.qualidade.result }}
+      SEGURANCA: ${{ needs.seguranca.result }}
+      DEPENDABOT: ${{ github.actor == 'dependabot[bot]' }}
     steps:
       - name: Montar o resumo e decidir
         run: |
@@ -172,5 +277,12 @@ jobs:
           linha "Front-end" "$WEB"
           linha "Automações" "$AUTOMACOES"
           linha "Deploy de teste" "$DEPLOY_TESTE"
+          linha "Segurança (CodeQL)" "$SEGURANCA"
+          # O Dependabot não recebe a chave do Sonar, então para ele a nota não é exigida.
+          if [ "$DEPENDABOT" = "true" ] && [ "$QUALIDADE" = "skipped" ]; then
+            echo "| Qualidade (SonarQube) | ➖ Não se aplica ao Dependabot |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            linha "Qualidade (SonarQube)" "$QUALIDADE"
+          fi
 
           [ "$aprovado" = "sim" ]
