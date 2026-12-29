@@ -29,6 +29,18 @@ A primeira vez demora mais, porque baixa tudo. Depois, abra:
 Para desligar, use `docker compose down`. Os dados continuam guardados.
 Para apagar também os dados, use `docker compose down -v`.
 
+### Rodar a versão da esteira
+
+Cada mudança aprovada na `develop` vira uma imagem Docker pronta. Para rodar essa versão sem
+construir nada, troque para `SINFRON_VERSAO=develop` no `.env` e use:
+
+```bash
+docker compose pull
+docker compose up --no-build
+```
+
+Para voltar ao código do seu computador, troque de novo para `local`.
+
 ## As pastas
 
 ```
@@ -92,3 +104,5 @@ uvicorn sinfron_automacoes.app:app --reload
 
 O GitHub Actions roda tudo isso em cada pull request, pelo arquivo
 [`esteira.yml`](.github/workflows/esteira.yml), e ainda liga o sistema completo no Docker.
+Depois do merge, ele publica as imagens na página
+[Packages](https://github.com/orgs/sistema-financeiro-sinfron/packages).

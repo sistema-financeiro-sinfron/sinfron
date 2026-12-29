@@ -1,4 +1,5 @@
-FROM node:24-alpine AS montagem
+# Monta no processador de quem constrói. O resultado é igual em qualquer processador.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS montagem
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

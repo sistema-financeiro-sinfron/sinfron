@@ -1,5 +1,7 @@
 # Liga o Sinfron inteiro no computador: docker compose up --build
 # As senhas vêm do arquivo .env. Copie o .env.example para criar o seu.
+#
+# Para rodar a versão que a esteira publicou, sem construir nada, veja o README.
 name: sinfron
 
 services:
@@ -24,6 +26,7 @@ services:
       start_period: 60s
 
   api:
+    image: ghcr.io/sistema-financeiro-sinfron/sinfron-api:${SINFRON_VERSAO:-local}
     build: ./api-sinfron
     environment:
       SPRING_PROFILES_ACTIVE: local
@@ -51,6 +54,7 @@ services:
       start_period: 60s
 
   automacoes:
+    image: ghcr.io/sistema-financeiro-sinfron/sinfron-automacoes:${SINFRON_VERSAO:-local}
     build: ./automacoes
     environment:
       TZ: America/Sao_Paulo
@@ -62,6 +66,7 @@ services:
       start_period: 20s
 
   web:
+    image: ghcr.io/sistema-financeiro-sinfron/sinfron-web:${SINFRON_VERSAO:-local}
     build: ./web
     ports:
       - "127.0.0.1:4200:80"
