@@ -89,3 +89,6 @@ uvicorn sinfron_automacoes.app:app --reload
 | Back-end (com o Docker ligado) | `./mvnw verify` |
 | Front-end | `npm test` e `npm run lint` |
 | Automações | `pytest` e `ruff check .` |
+
+O GitHub Actions roda tudo isso em cada pull request, pelo arquivo
+[`testes.yml`](.github/workflows/testes.yml), e ainda liga o sistema completo no Docker.
