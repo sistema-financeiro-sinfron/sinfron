@@ -1,4 +1,5 @@
-FROM eclipse-temurin:25-jdk AS montagem
+# Monta no processador de quem constrói. O resultado é igual em qualquer processador.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk AS montagem
 WORKDIR /app
 COPY .mvn .mvn
 COPY mvnw pom.xml ./

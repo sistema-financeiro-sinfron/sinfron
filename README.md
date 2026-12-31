@@ -29,6 +29,18 @@ A primeira vez demora mais, porque baixa tudo. Depois, abra:
 Para desligar, use `docker compose down`. Os dados continuam guardados.
 Para apagar também os dados, use `docker compose down -v`.
 
+### Rodar a versão da esteira
+
+Cada mudança aprovada na `develop` vira uma imagem Docker pronta. Para rodar essa versão sem
+construir nada, troque para `SINFRON_VERSAO=develop` no `.env` e use:
+
+```bash
+docker compose pull
+docker compose up --no-build
+```
+
+Para voltar ao código do seu computador, troque de novo para `local`.
+
 ## As pastas
 
 ```
@@ -68,19 +80,19 @@ No IntelliJ, rode `SinfronApplication` com `local` em **Active profiles**.
 ```bash
 docker compose up -d banco api
 cd web
-npm ci
+npm ci --ignore-scripts
 npm start
 ```
 
-**Automações**, com Python 3.14:
+**Automações**, com o [uv](https://docs.astral.sh/uv/getting-started/installation/), que instala o Python 3.14 e as bibliotecas:
 
 ```bash
 cd automacoes
-python -m venv .venv
-source .venv/bin/activate   # No Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-uvicorn sinfron_automacoes.app:app --reload
+uv sync
+uv run uvicorn sinfron_automacoes.app:app --reload
 ```
+
+Para acrescentar uma biblioteca, use `uv add nome`. O `uv.lock` guarda a versão exata de cada uma.
 
 ## Como testar
 
@@ -88,7 +100,9 @@ uvicorn sinfron_automacoes.app:app --reload
 | --- | --- |
 | Back-end (com o Docker ligado) | `./mvnw verify` |
 | Front-end | `npm test` e `npm run lint` |
-| Automações | `pytest` e `ruff check .` |
+| Automações | `uv run pytest` e `uv run ruff check .` |
 
 O GitHub Actions roda tudo isso em cada pull request, pelo arquivo
 [`esteira.yml`](.github/workflows/esteira.yml), e ainda liga o sistema completo no Docker.
+Depois do merge, ele publica as imagens na página
+[Packages](https://github.com/orgs/sistema-financeiro-sinfron/packages).

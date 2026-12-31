@@ -13,7 +13,7 @@ updates:
     target-branch: develop
     schedule: { interval: monthly }
     groups: { front-end: { patterns: ["*"] } }
-  - package-ecosystem: pip
+  - package-ecosystem: uv
     directory: /automacoes
     target-branch: develop
     schedule: { interval: monthly }
