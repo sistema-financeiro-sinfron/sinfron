@@ -67,7 +67,7 @@ jobs:
             api-sinfron/target/classes
             api-sinfron/target/test-classes
             api-sinfron/target/site/jacoco
-          retention-days: 1
+          retention-days: 7
 
   web:
     name: Front-end
@@ -105,7 +105,7 @@ jobs:
         with:
           name: sonar-web
           path: web/coverage/web/lcov.info
-          retention-days: 1
+          retention-days: 7
 
   automacoes:
     name: Automações
@@ -138,7 +138,7 @@ jobs:
         with:
           name: sonar-automacoes
           path: automacoes/coverage.xml
-          retention-days: 1
+          retention-days: 7
 
   # ---------- Construir as imagens Docker ----------
   # No pull request, só confere se a imagem monta. Na develop e na main, também guarda no
