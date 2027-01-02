@@ -6,6 +6,9 @@
 #   Verificar   Qualidade (SonarQube) e Segurança (CodeQL), ao mesmo tempo.
 #      P2       Só passa se a nota for boa.
 #   Publicar    Dá às imagens o nome da branch. Só na develop e na main.
+#   Homologação A develop aprovada vai para a homologação sozinha.
+#      P3       A main espera a sua aprovação.
+#   Produção    Só depois de você aprovar.
 #
 # As imagens são construídas uma vez só: a que foi testada é a mesma que é publicada.
 # Cada "job" roda em um computador novo do GitHub, que é apagado no final.
@@ -23,8 +26,10 @@ permissions:
   contents: read
 
 # Chegou um commit novo no pull request? Cancela o teste do commit antigo.
+# Na develop e na main cada execução é separada, para uma versão que espera aprovação não
+# segurar a próxima.
 concurrency:
-  group: esteira-${{ github.ref }}
+  group: esteira-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # As ações ("uses") ficam presas ao código exato do commit, e não só à versão.
@@ -227,9 +232,23 @@ jobs:
           docker compose up --no-build --wait --wait-timeout 300
       - name: Conferir se o aplicativo chega ao servidor e ao banco
         run: curl --fail --silent --show-error http://localhost:4200/api/actuator/health
+      - name: Conferir se a configuração da homologação e da produção também liga
+        env:
+          AMBIENTE: ${{ github.event_name == 'pull_request' && 'local' || github.sha }}
+          PORTA: 4300
+          BANCO_SENHA: so-para-o-teste
+        run: |
+          docker compose --file ambientes/docker-compose.yml up --wait --wait-timeout 300 web automacoes
+          curl --fail --silent --show-error http://localhost:4300/api/actuator/health
       - name: Mostrar o que aconteceu
         if: failure()
-        run: docker compose logs
+        env:
+          AMBIENTE: ${{ github.event_name == 'pull_request' && 'local' || github.sha }}
+          PORTA: 4300
+          BANCO_SENHA: so-para-o-teste
+        run: |
+          docker compose logs
+          docker compose --file ambientes/docker-compose.yml logs
 
   # ---------- Verificar: qualidade e segurança do código (P2) ----------
   qualidade:
@@ -335,6 +354,58 @@ jobs:
             docker buildx imagetools create --tag "$IMAGEM-$parte:$BRANCH" "$IMAGEM-$parte:$VERSAO"
             echo "- \`$IMAGEM-$parte:$BRANCH\`" >> "$GITHUB_STEP_SUMMARY"
           done
+
+  # ---------- Homologação: a develop aprovada vai sozinha ----------
+  # Trocar a etiqueta da imagem é o deploy. O atualizador do seu computador vê a troca e liga a
+  # versão nova em até 1 minuto. Veja a pasta "ambientes".
+  homologacao:
+    name: Homologação
+    needs: publicar
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: homologacao
+      url: http://localhost:4300
+    permissions:
+      packages: write
+    steps: &enviar
+      - name: Entrar no GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }} # Senha temporária, criada pelo GitHub só para esta execução.
+      - name: Dar às imagens o nome do ambiente
+        env:
+          IMAGEM: ghcr.io/${{ github.repository }}
+          VERSAO: ${{ github.sha }}
+          AMBIENTE: ${{ github.job }}
+        run: |
+          for parte in api web automacoes; do
+            docker buildx imagetools create --tag "$IMAGEM-$parte:$AMBIENTE" "$IMAGEM-$parte:$VERSAO"
+          done
+          echo "A versão \`${VERSAO:0:7}\` foi para: $AMBIENTE" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------- Produção: espera a sua aprovação (P3) ----------
+  # Quem aprova é definido em Settings > Environments > producao.
+  # Deu problema? Abra a execução anterior e use "Re-run jobs" em Produção para voltar a ela.
+  producao:
+    name: Produção
+    needs: publicar
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: producao
+      url: http://localhost:4400
+    permissions:
+      packages: write
+    # Uma versão nova toma o lugar da que ainda espera aprovação.
+    concurrency:
+      group: producao
+      cancel-in-progress: true
+    steps: *enviar
 
   # ---------- Um resultado só, para usar como regra das branches ----------
   resultado:
