@@ -41,6 +41,37 @@ docker compose up --no-build
 
 Para voltar ao código do seu computador, troque de novo para `local`.
 
+## Homologação e produção
+
+A esteira leva cada versão aprovada para dois ambientes, que rodam no seu computador:
+
+| Ambiente | Endereço | Quando recebe uma versão |
+| --- | --- | --- |
+| Homologação | http://localhost:4300 | Depois de cada merge na `develop`, sozinha |
+| Produção | http://localhost:4400 | Depois de um merge na `main` e da sua aprovação |
+
+Para ligar, faça isto uma vez em cada computador:
+
+```bash
+cd ambientes
+cp homologacao.env.example homologacao.env
+cp producao.env.example producao.env
+```
+
+Troque a `BANCO_SENHA` nos dois arquivos novos, antes de ligar pela primeira vez. Depois:
+
+```bash
+docker compose --env-file homologacao.env up -d
+docker compose --env-file producao.env up -d
+```
+
+Eles voltam sozinhos quando o Docker abre e conferem a cada minuto se há versão nova.
+Cada ambiente de cada computador tem o próprio banco de dados, e eles não se misturam.
+
+Para desligar, use `docker compose --env-file producao.env down`. Os dados continuam guardados.
+Para voltar à versão anterior, abra a execução dela em **Actions**, clique em **Re-run jobs** no
+passo **Produção** e aprove de novo.
+
 ## As pastas
 
 ```
@@ -48,7 +79,8 @@ sinfron/
   api-sinfron/        Back-end: Java 25, Spring Boot 4.2 e Maven
   web/                Front-end: Angular 22 e Tailwind
   automacoes/         Python: extratos e cópia de segurança
-  docker-compose.yml  Liga todas as partes
+  ambientes/          Configuração da homologação e da produção
+  docker-compose.yml  Liga todas as partes, para programar
 ```
 
 No back-end, cada módulo é uma pasta em `br.com.sinfron`:
