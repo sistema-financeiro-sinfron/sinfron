@@ -1,0 +1,398 @@
+# Esteira do Sinfron: confere o sistema sozinha a cada mudança.
+#
+#   Construir   Back-end, Front-end e Automações, ao mesmo tempo. Depois, as imagens Docker.
+#      P1       Só passa se tudo compilou e os testes passaram.
+#   Testar      Deploy de teste: liga o sistema completo.
+#   Verificar   Qualidade (SonarQube) e Segurança (CodeQL), ao mesmo tempo.
+#      P2       Só passa se a nota for boa.
+#   Publicar    Dá às imagens o nome da branch. Só na develop e na main.
+#
+# As imagens são construídas uma vez só: a que foi testada é a mesma que é publicada.
+# Cada "job" roda em um computador novo do GitHub, que é apagado no final.
+name: Esteira
+
+# Quando roda.
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+  workflow_dispatch: # Botão "Run workflow" na aba Actions.
+
+# A esteira só lê o código. Não consegue alterar nada no repositório.
+permissions:
+  contents: read
+
+# Chegou um commit novo no pull request? Cancela o teste do commit antigo.
+concurrency:
+  group: esteira-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# As ações ("uses") ficam presas ao código exato do commit, e não só à versão.
+# Assim, se alguém invadir uma ação e trocar a versão, a esteira não é afetada.
+jobs:
+  # ---------- Construir: as três partes rodam ao mesmo tempo ----------
+  api:
+    name: Back-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api-sinfron
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar o Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - name: Compilar e testar, com um MySQL de verdade
+        run: ./mvnw -B verify
+      - name: Guardar o relatório dos testes que falharam
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relatorio-back-end
+          path: api-sinfron/target/surefire-reports
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Entregar a cobertura e o código compilado para o SonarQube
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-api
+          path: |
+            api-sinfron/target/classes
+            api-sinfron/target/test-classes
+            api-sinfron/target/site/jacoco
+          retention-days: 7
+
+  web:
+    name: Front-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar o Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Instalar as bibliotecas
+        run: npm ci --ignore-scripts
+      - name: Conferir a formatação
+        run: npm run format:check
+      - name: Procurar erros comuns no código
+        run: npm run lint
+      - name: Testar e medir a cobertura
+        run: |
+          npm test -- --watch=false --coverage --coverage-reporters=lcovonly --coverage-reporters=text
+          # O SonarQube lê a partir da pasta principal, então cada caminho ganha o "web/".
+          sed -i 's#^SF:#SF:web/#' coverage/web/lcov.info
+      - name: Montar o aplicativo
+        run: npm run build
+      - name: Entregar a cobertura para o SonarQube
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-web
+          path: web/coverage/web/lcov.info
+          retention-days: 7
+
+  automacoes:
+    name: Automações
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: automacoes
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar o Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Instalar o uv, que cuida das bibliotecas do Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: automacoes/uv.lock
+      - name: Instalar as bibliotecas
+        run: uv sync --locked --no-build
+      - name: Procurar erros comuns no código
+        run: uv run --no-sync ruff check .
+      - name: Conferir a formatação
+        run: uv run --no-sync ruff format --check .
+      - name: Testar e medir a cobertura
+        run: uv run --no-sync pytest --cov=sinfron_automacoes --cov-report=xml --cov-report=term
+      - name: Entregar a cobertura para o SonarQube
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-automacoes
+          path: automacoes/coverage.xml
+          retention-days: 7
+
+  # ---------- Construir as imagens Docker ----------
+  # No pull request, só confere se a imagem monta. Na develop e na main, também guarda no
+  # GitHub Container Registry (GHCR), com o código do commit no lugar da versão.
+  imagens:
+    name: Imagem (${{ matrix.parte }})
+    needs: [api, web, automacoes]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # Só para guardar as imagens.
+    strategy:
+      matrix:
+        include:
+          - { parte: api, pasta: api-sinfron }
+          - { parte: web, pasta: web }
+          - { parte: automacoes, pasta: automacoes }
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar a construção para processador ARM
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - name: Preparar o Docker
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Entrar no GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }} # Senha temporária, criada pelo GitHub só para esta execução.
+      - name: Construir para computador comum (amd64) e para ARM (arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.pasta }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ghcr.io/${{ github.repository }}-${{ matrix.parte }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.parte }}
+          cache-to: type=gha,scope=${{ matrix.parte }},mode=max
+
+  # ---------- Deploy de teste: só começa se tudo foi construído (P1) ----------
+  deploy-teste:
+    name: Deploy de teste
+    needs: imagens
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Criar o arquivo de configuração de exemplo
+        run: cp .env.example .env
+      - name: Ligar o sistema com o código do pull request
+        if: github.event_name == 'pull_request'
+        run: docker compose up --build --wait --wait-timeout 300
+      - name: Entrar no GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }} # Senha temporária, criada pelo GitHub só para esta execução.
+      - name: Ligar o sistema com as imagens que serão publicadas
+        if: github.event_name != 'pull_request'
+        env:
+          SINFRON_VERSAO: ${{ github.sha }}
+        run: |
+          docker compose pull --quiet
+          docker compose up --no-build --wait --wait-timeout 300
+      - name: Conferir se o aplicativo chega ao servidor e ao banco
+        run: curl --fail --silent --show-error http://localhost:4200/api/actuator/health
+      - name: Mostrar o que aconteceu
+        if: failure()
+        run: docker compose logs
+
+  # ---------- Verificar: qualidade e segurança do código (P2) ----------
+  qualidade:
+    name: Qualidade (SonarQube)
+    needs: deploy-teste
+    # O GitHub não entrega a chave do Sonar ao Dependabot nem a cópias feitas por outras pessoas.
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Baixar o código com o histórico
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # O Sonar usa o histórico para saber o que é código novo.
+      - name: Receber a cobertura do back-end
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-api
+          path: api-sinfron/target
+      - name: Receber a cobertura do front-end
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-web
+          path: web/coverage/web
+      - name: Receber a cobertura das automações
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sonar-automacoes
+          path: automacoes
+      - name: Instalar o Java 25 e as bibliotecas guardadas
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven # As mesmas que o job do back-end baixou.
+      - name: Analisar e esperar a nota do SonarQube
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.java.libraries=/home/runner/.m2/repository/**/*.jar
+            -Dsonar.java.test.libraries=/home/runner/.m2/repository/**/*.jar
+
+  seguranca:
+    name: Segurança (${{ matrix.nome }})
+    needs: deploy-teste
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # Só para enviar os alertas para a aba Security.
+    strategy:
+      fail-fast: false # Uma linguagem com problema não cancela as outras.
+      matrix:
+        include:
+          - { nome: Java, linguagem: java-kotlin }
+          - { nome: TypeScript, linguagem: javascript-typescript }
+          - { nome: Python, linguagem: python }
+          - { nome: Esteira, linguagem: actions }
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar o CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.linguagem }}
+          build-mode: none
+      - name: Procurar falhas de segurança
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: ${{ matrix.linguagem }}
+
+  # ---------- Publicar: a imagem aprovada ganha o nome da branch ----------
+  publicar:
+    name: Publicar as imagens
+    needs: [qualidade, seguranca]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      IMAGEM: ghcr.io/${{ github.repository }}
+      VERSAO: ${{ github.sha }}
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - name: Entrar no GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }} # Senha temporária, criada pelo GitHub só para esta execução.
+      - name: Dar o nome da branch às imagens aprovadas
+        run: |
+          for parte in api web automacoes; do
+            docker buildx imagetools create --tag "$IMAGEM-$parte:$BRANCH" "$IMAGEM-$parte:$VERSAO"
+            echo "- \`$IMAGEM-$parte:$BRANCH\`" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  # ---------- Um resultado só, para usar como regra das branches ----------
+  resultado:
+    name: Resultado da esteira
+    needs: [api, web, automacoes, imagens, deploy-teste, qualidade, seguranca, publicar]
+    if: always() # Roda mesmo quando algo falha, para poder avisar.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      API: ${{ needs.api.result }}
+      WEB: ${{ needs.web.result }}
+      AUTOMACOES: ${{ needs.automacoes.result }}
+      IMAGENS: ${{ needs.imagens.result }}
+      DEPLOY_TESTE: ${{ needs.deploy-teste.result }}
+      QUALIDADE: ${{ needs.qualidade.result }}
+      SEGURANCA: ${{ needs.seguranca.result }}
+      PUBLICAR: ${{ needs.publicar.result }}
+      DEPENDABOT: ${{ github.actor == 'dependabot[bot]' }}
+      EVENTO: ${{ github.event_name }}
+    steps:
+      - name: Montar o resumo e decidir
+        run: |
+          aprovado=sim
+
+          linha() {
+            case "$2" in
+              success) situacao="✅ Passou" ;;
+              failure) situacao="❌ Falhou" ;;
+              skipped) situacao="⏭️ Não rodou" ;;
+              *) situacao="⚠️ Cancelado" ;;
+            esac
+            [ "$2" = "success" ] || aprovado=nao
+            echo "| $1 | $situacao |" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          {
+            echo "## Esteira do Sinfron"
+            echo
+            echo "| Etapa | Situação |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          linha "Back-end" "$API"
+          linha "Front-end" "$WEB"
+          linha "Automações" "$AUTOMACOES"
+          linha "Imagens Docker" "$IMAGENS"
+          linha "Deploy de teste" "$DEPLOY_TESTE"
+          linha "Segurança (CodeQL)" "$SEGURANCA"
+          # O Dependabot não recebe a chave do Sonar, então para ele a nota não é exigida.
+          if [ "$DEPENDABOT" = "true" ] && [ "$QUALIDADE" = "skipped" ]; then
+            echo "| Qualidade (SonarQube) | ➖ Não se aplica ao Dependabot |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            linha "Qualidade (SonarQube)" "$QUALIDADE"
+          fi
+          if [ "$EVENTO" = "pull_request" ]; then
+            echo "| Publicar as imagens | ➖ Só depois do merge |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            linha "Publicar as imagens" "$PUBLICAR"
+          fi
+
+          [ "$aprovado" = "sim" ]

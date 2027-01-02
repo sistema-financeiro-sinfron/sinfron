@@ -1,0 +1,25 @@
+# O Dependabot procura versões novas das bibliotecas e abre um pull request com elas.
+# Uma vez por mês, um pull request por parte do sistema, sempre para a develop.
+# O GitHub só lê este arquivo na main.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /api-sinfron
+    target-branch: develop
+    schedule: { interval: monthly }
+    groups: { back-end: { patterns: ["*"] } }
+  - package-ecosystem: npm
+    directory: /web
+    target-branch: develop
+    schedule: { interval: monthly }
+    groups: { front-end: { patterns: ["*"] } }
+  - package-ecosystem: uv
+    directory: /automacoes
+    target-branch: develop
+    schedule: { interval: monthly }
+    groups: { automacoes: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule: { interval: monthly }
+    groups: { esteira: { patterns: ["*"] } }
