@@ -1,0 +1,104 @@
+# Homologação e produção no seu computador, cada uma com o próprio endereço e o próprio banco.
+# Para ligar, veja "Homologação e produção" no README.
+#
+# A esteira só troca a etiqueta da imagem no GitHub. O "atualizador", aqui embaixo, confere a cada
+# minuto se a etiqueta mudou e troca a versão sozinho. O GitHub nunca entra no seu computador.
+name: sinfron-${AMBIENTE:?Use --env-file homologacao.env ou --env-file producao.env}
+
+services:
+  banco:
+    image: mysql:9.7
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: sinfron
+      MYSQL_USER: sinfron
+      MYSQL_PASSWORD: ${BANCO_SENHA:?Preencha a BANCO_SENHA no arquivo .env do ambiente}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      TZ: America/Sao_Paulo
+    volumes:
+      - banco-dados:/var/lib/mysql
+    healthcheck:
+      # Pela rede, porque o MySQL liga uma vez só por dentro enquanto cria o banco.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  api:
+    image: ghcr.io/sistema-financeiro-sinfron/sinfron-api:${AMBIENTE}
+    restart: unless-stopped
+    environment:
+      BANCO_HOST: banco
+      BANCO_SENHA: ${BANCO_SENHA}
+      TZ: America/Sao_Paulo
+    depends_on:
+      banco:
+        condition: service_healthy
+    healthcheck:
+      # A imagem do Java não tem curl, então o próprio bash faz o pedido.
+      test:
+        - CMD
+        - bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/actuator/health HTTP/1.0\r\n\r\n' >&3 && grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  automacoes:
+    image: ghcr.io/sistema-financeiro-sinfron/sinfron-automacoes:${AMBIENTE}
+    restart: unless-stopped
+    environment:
+      TZ: America/Sao_Paulo
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/saude')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  web:
+    image: ghcr.io/sistema-financeiro-sinfron/sinfron-web:${AMBIENTE}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORTA:?Preencha a PORTA no arquivo .env do ambiente}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  atualizador:
+    image: docker:29-cli
+    restart: unless-stopped
+    environment:
+      AMBIENTE: ${AMBIENTE}
+    volumes:
+      # Com este acesso ele consegue mandar no Docker, por isso só roda a imagem oficial do Docker.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/ambientes:ro
+    working_dir: /ambientes
+    init: true
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          if docker compose --env-file "$$AMBIENTE.env" pull --quiet api web automacoes; then
+            docker compose --env-file "$$AMBIENTE.env" up --detach --wait api web automacoes
+            # Apaga só as versões antigas do Sinfron, que ficaram sem etiqueta.
+            docker image prune --force --filter label=org.opencontainers.image.source=https://github.com/sistema-financeiro-sinfron/sinfron
+          else
+            echo "Não consegui buscar a versão nova. Tento de novo em 1 minuto."
+          fi
+          sleep 60
+        done
+
+volumes:
+  banco-dados:
